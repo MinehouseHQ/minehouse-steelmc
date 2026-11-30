@@ -18,6 +18,8 @@ CB = {st: {i: n for i, n in enumerate(v)} for st, v in PK["clientbound"].items()
 PROTO = PK["version"]
 SPEED = float(os.environ.get("BOT_SPEED", "0"))
 SPREAD = os.environ.get("BOT_SPREAD") == "1"
+CX = float(os.environ.get("BOT_CX", "0"))
+CZ = float(os.environ.get("BOT_CZ", "0"))
 
 
 def varint(v):
@@ -145,6 +147,18 @@ class Bot:
                         if flags & 2 and self.pos: y += self.pos[1]
                         if flags & 4 and self.pos: z += self.pos[2]
                         self.pos = [x, y, z]
+                        self.stats["tp"] = self.stats.get("tp", 0) + 1
+                        if self.stats.get("loaded_" + self.name):
+                            self.stats["tp_after_load"] = self.stats.get("tp_after_load", 0) + 1
+                            self.stats.setdefault("tp_bots", set()).add(self.name)
+                        if SPREAD:
+                            # Head away from the grid centre (0, 0) through the spawn point.
+                            dx, dz = x - CX, z - CZ
+                            d = math.hypot(dx, dz)
+                            if d >= 1.0:
+                                self.heading = (dx / d, dz / d)
+                            else:
+                                self.heading = self.index_heading
                         self.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, yaw, pitch))
                         if not self.stats.get("loaded_" + self.name):
                             self.stats["loaded_" + self.name] = 1
@@ -187,15 +201,21 @@ async def main():
     prefix = sys.argv[4] if len(sys.argv) > 4 else "bot"
     stats = {"joined": 0, "deaths": 0}
     tasks = []
+    bots = []
     for i in range(count):
         bot = Bot(host, port, f"{prefix}{i:02d}", stats)
         if SPREAD:
             angle = 2 * math.pi * i / count
-            bot.heading = (math.cos(angle), math.sin(angle))
+            bot.heading = bot.index_heading = (math.cos(angle), math.sin(angle))
+        bots.append(bot)
         tasks.append(asyncio.create_task(bot.run()))
         await asyncio.sleep(1.0)
     while True:
-        print(time.strftime("%H:%M:%S"), "online", stats["joined"], "deaths", stats["deaths"], flush=True)
+        ps = [b.pos for b in bots if b.pos]
+        xs = sorted(abs(p[0]) for p in ps); zs = sorted(abs(p[2]) for p in ps)
+        print(time.strftime("%H:%M:%S"), "online", stats["joined"], "deaths", stats["deaths"],
+              "tp_after_load", stats.get("tp_after_load", 0), "tp_bots", len(stats.get("tp_bots", ())),
+              "max|x|", round(xs[-1]) if xs else None, "max|z|", round(zs[-1]) if zs else None, flush=True)
         await asyncio.sleep(30)
 
 
